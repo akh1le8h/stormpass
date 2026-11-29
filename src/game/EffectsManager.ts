@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import type { MaterialLibrary } from './materials';
+import type { QualityPreset } from './types';
 
 const FOG_PARTICLE_COUNT = 220;
+const MAX_RAIN_STREAKS = 420;
+const BALANCED_RAIN_STREAKS = 210;
 const SPARK_COUNT = 44;
 
 interface SparkParticle {
@@ -19,7 +22,8 @@ interface SparkParticle {
 const _dummy = new THREE.Object3D();
 
 /**
- * Manages drifting twilight storm-fog particles and pooled metallic guardrail scrape sparks.
+ * Manages drifting storm-mist fog particles, high-speed slanted storm rain streaks,
+ * and pooled metallic guardrail scrape sparks.
  */
 export class EffectsManager {
   readonly root = new THREE.Group();
@@ -29,13 +33,19 @@ export class EffectsManager {
   private readonly fogPositions: Float32Array;
   private readonly fogDrifts: Float32Array;
 
+  private readonly rainGeo: THREE.BufferGeometry;
+  private readonly rainLines: THREE.LineSegments;
+  private readonly rainHeads: Float32Array; // x, y, z per raindrop
+  private readonly rainLineVerts: Float32Array; // 2 vertices (6 floats) per raindrop
+  private activeRainCount = MAX_RAIN_STREAKS;
+
   private readonly sparkGeo: THREE.BufferGeometry;
   private readonly sparkMesh: THREE.InstancedMesh;
   private readonly sparks: SparkParticle[] = [];
   private sparkEmitAccumulator = 0;
 
-  constructor(materials: MaterialLibrary) {
-    // 1. Drifting storm-mist fog cloud around the mountain corridor
+  constructor(materials: MaterialLibrary, initialQuality: QualityPreset) {
+    // 1. Drifting storm-mist fog cloud
     this.fogPositions = new Float32Array(FOG_PARTICLE_COUNT * 3);
     this.fogDrifts = new Float32Array(FOG_PARTICLE_COUNT);
 
@@ -55,8 +65,27 @@ export class EffectsManager {
     this.fogPoints.frustumCulled = false;
     this.root.add(this.fogPoints);
 
-    // 2. Pooled metallic guardrail sparks via InstancedMesh
-    this.sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.52);
+    // 2. High-speed slanted storm rain streaks streaming through headlight beams
+    this.rainHeads = new Float32Array(MAX_RAIN_STREAKS * 3);
+    this.rainLineVerts = new Float32Array(MAX_RAIN_STREAKS * 6);
+    for (let i = 0; i < MAX_RAIN_STREAKS; i++) {
+      this.rainHeads[i * 3] = (Math.random() - 0.5) * 34;
+      this.rainHeads[i * 3 + 1] = Math.random() * 16;
+      this.rainHeads[i * 3 + 2] = -Math.random() * 72 + 12;
+    }
+
+    this.rainGeo = new THREE.BufferGeometry();
+    this.rainGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(this.rainLineVerts, 3),
+    );
+    this.rainLines = new THREE.LineSegments(this.rainGeo, materials.rainStreak);
+    this.rainLines.frustumCulled = false;
+    this.root.add(this.rainLines);
+    this.setQuality(initialQuality);
+
+    // 3. Pooled metallic guardrail sparks via InstancedMesh
+    this.sparkGeo = new THREE.BoxGeometry(0.06, 0.06, 0.56);
     this.sparkMesh = new THREE.InstancedMesh(
       this.sparkGeo,
       materials.sparkParticle,
@@ -85,6 +114,12 @@ export class EffectsManager {
     this.root.add(this.sparkMesh);
   }
 
+  setQuality(quality: QualityPreset): void {
+    this.activeRainCount =
+      quality === 'high' ? MAX_RAIN_STREAKS : BALANCED_RAIN_STREAKS;
+    this.rainGeo.setDrawRange(0, this.activeRainCount * 2);
+  }
+
   reset(): void {
     this.sparkEmitAccumulator = 0;
     for (let i = 0; i < SPARK_COUNT; i++) {
@@ -100,6 +135,7 @@ export class EffectsManager {
   update(
     dt: number,
     playerSpeed: number,
+    playerLateralX: number,
     scrapingRail: boolean,
     scrapeOriginX: number,
     scrapeOriginY: number,
@@ -124,9 +160,44 @@ export class EffectsManager {
     (this.fogGeo.attributes.position as THREE.BufferAttribute).needsUpdate =
       true;
 
-    // 2. Emit guardrail scrape sparks when touching barrier
+    // 2. Stream slanted storm rain streaks past headlights
+    const fallSpeed = 24.0;
+    const rainZSpeed = playerSpeed * 0.85 + 6.0;
+    const windX = 2.6;
+    const streakScale = 0.032; // Exposure time for motion-blurred rain streaks
+
+    for (let i = 0; i < this.activeRainCount; i++) {
+      const hi = i * 3;
+      let rx = this.rainHeads[hi] + windX * dt;
+      let ry = this.rainHeads[hi + 1] - fallSpeed * dt;
+      let rz = this.rainHeads[hi + 2] + rainZSpeed * dt;
+
+      if (ry < 0.05 || rz > 12 || Math.abs(rx - playerLateralX) > 20) {
+        rx = playerLateralX + (Math.random() - 0.5) * 32;
+        ry = 4.0 + Math.random() * 14.0;
+        rz = -Math.random() * 68 + 6;
+      }
+
+      this.rainHeads[hi] = rx;
+      this.rainHeads[hi + 1] = ry;
+      this.rainHeads[hi + 2] = rz;
+
+      const vi = i * 6;
+      // Head vertex
+      this.rainLineVerts[vi] = rx;
+      this.rainLineVerts[vi + 1] = ry;
+      this.rainLineVerts[vi + 2] = rz;
+      // Motion-blurred tail vertex
+      this.rainLineVerts[vi + 3] = rx - windX * streakScale;
+      this.rainLineVerts[vi + 4] = ry + fallSpeed * streakScale;
+      this.rainLineVerts[vi + 5] = rz - rainZSpeed * streakScale;
+    }
+    (this.rainGeo.attributes.position as THREE.BufferAttribute).needsUpdate =
+      true;
+
+    // 3. Emit guardrail scrape sparks
     if (scrapingRail && scrapeSide !== 0) {
-      this.sparkEmitAccumulator += dt * 90;
+      this.sparkEmitAccumulator += dt * 95;
       while (this.sparkEmitAccumulator >= 1) {
         this.sparkEmitAccumulator -= 1;
         this.spawnSpark(scrapeOriginX, scrapeOriginY, scrapeSide, playerSpeed);
@@ -135,7 +206,7 @@ export class EffectsManager {
       this.sparkEmitAccumulator = 0;
     }
 
-    // 3. Advance active sparks
+    // 4. Advance active sparks
     let anySparkUpdated = false;
     for (let i = 0; i < SPARK_COUNT; i++) {
       const sp = this.sparks[i];
@@ -160,7 +231,7 @@ export class EffectsManager {
       const fade = 1 - sp.life / sp.maxLife;
       _dummy.position.set(sp.px, sp.py, sp.pz);
       _dummy.rotation.set(0.15, -sp.vx * 0.04, 0);
-      _dummy.scale.set(fade, fade, 0.5 + fade * 1.1);
+      _dummy.scale.set(fade, fade, 0.55 + fade * 1.15);
       _dummy.updateMatrix();
       this.sparkMesh.setMatrixAt(i, _dummy.matrix);
     }
@@ -185,8 +256,7 @@ export class EffectsManager {
       sp.px = originX;
       sp.py = originY + 0.52 + (Math.random() - 0.5) * 0.24;
       sp.pz = -0.7 + Math.random() * 2.1;
-      // Bounce sparks inward from rail and jet backward relative to car
-      sp.vx = -side * (2.5 + Math.random() * 5.2);
+      sp.vx = -side * (2.6 + Math.random() * 5.4);
       sp.vy = 1.6 + Math.random() * 3.8;
       sp.vz = playerSpeed * (0.45 + Math.random() * 0.35);
       return;
@@ -195,6 +265,7 @@ export class EffectsManager {
 
   dispose(): void {
     this.fogGeo.dispose();
+    this.rainGeo.dispose();
     this.sparkGeo.dispose();
     this.sparkMesh.dispose();
   }

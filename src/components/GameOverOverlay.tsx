@@ -14,8 +14,8 @@ export function GameOverOverlay({
   onReturnToMenu,
 }: GameOverOverlayProps) {
   return (
-    <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#060914]/78 p-5">
-      <div className="w-full max-w-md rounded-xl border border-slate-500/25 bg-[#0a0f22]/95 p-6 sm:p-7 shadow-2xl">
+    <div className="fixed inset-0 z-30 flex items-center justify-center overflow-y-auto safe-area-inset bg-[#060914]/78">
+      <div className="my-auto w-full max-w-md rounded-xl border border-slate-500/25 bg-[#0a0f22]/95 p-5 sm:p-7 shadow-2xl">
         <div className="flex items-baseline justify-between gap-3">
           <h2 className="font-display text-3xl sm:text-4xl font-bold tracking-tight text-white">
             Run Ended

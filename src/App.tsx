@@ -4,10 +4,11 @@ import { HudOverlay } from './components/HudOverlay';
 import { StartOverlay } from './components/StartOverlay';
 import { TouchControls } from './components/TouchControls';
 import { GameEngine } from './game/GameEngine';
-import { loadHighScores } from './game/storage';
-import type { HudSnapshot, InputState } from './game/types';
+import { loadHighScores, loadUserSettings } from './game/storage';
+import type { HudSnapshot, InputState, QualityPreset } from './game/types';
 
 function createInitialHud(): HudSnapshot {
+  const settings = loadUserSettings();
   return {
     phase: 'attract',
     score: 0,
@@ -22,6 +23,8 @@ function createInitialHud(): HudSnapshot {
     isScrapingRail: false,
     cameraMode: 'chase',
     isMuted: false,
+    touchControlsEnabled: settings.touchControls,
+    qualityPreset: settings.quality,
     nearMissEvent: null,
     highScores: loadHighScores(),
     isNewRecord: false,
@@ -70,6 +73,14 @@ export default function App() {
     engineRef.current?.togglePause();
   }, []);
 
+  const handleSetTouchControls = useCallback((enabled: boolean) => {
+    engineRef.current?.setTouchControlsEnabled(enabled);
+  }, []);
+
+  const handleSetQuality = useCallback((quality: QualityPreset) => {
+    engineRef.current?.setQualityPreset(quality);
+  }, []);
+
   const handleTouchControl = useCallback(
     (control: keyof InputState, pressed: boolean) => {
       engineRef.current?.setTouchControl(control, pressed);
@@ -78,15 +89,15 @@ export default function App() {
   );
 
   return (
-    <main className="relative h-screen w-screen overflow-hidden bg-[#0d1326]">
-      {/* Isolated Three.js WebGL mount container (never torn down by HUD state updates) */}
+    <main className="relative h-[100dvh] w-screen overflow-hidden bg-[#0d1326]">
+      {/* Isolated Three.js WebGL mount container */}
       <div
         ref={canvasMountRef}
-        className="absolute inset-0 h-full w-full"
+        className="absolute inset-0 h-full w-full touch-none"
         aria-label="Stormpass 3D mountain pass viewport"
       />
 
-      {/* Graceful WebGL fallback if graphics context fails */}
+      {/* Graceful WebGL fallback */}
       {hud.webglError && (
         <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#0d1326] p-6">
           <div className="max-w-md rounded-xl border border-slate-600/40 bg-[#0a0f22] p-6 text-center">
@@ -103,8 +114,12 @@ export default function App() {
         <StartOverlay
           highScores={hud.highScores}
           isMuted={hud.isMuted}
+          touchControlsEnabled={hud.touchControlsEnabled}
+          qualityPreset={hud.qualityPreset}
           onStart={handleStart}
           onToggleMute={handleToggleMute}
+          onSetTouchControls={handleSetTouchControls}
+          onSetQuality={handleSetQuality}
         />
       )}
 
@@ -118,8 +133,10 @@ export default function App() {
               onTogglePause={handleTogglePause}
               onRestart={handleStart}
               onReturnToMenu={handleReturnToMenu}
+              onSetTouchControls={handleSetTouchControls}
+              onSetQuality={handleSetQuality}
             />
-            {hud.phase === 'playing' && (
+            {hud.phase === 'playing' && hud.touchControlsEnabled && (
               <TouchControls
                 onControlChange={handleTouchControl}
                 nitroActive={hud.nitroActive}

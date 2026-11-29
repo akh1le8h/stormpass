@@ -93,5 +93,6 @@ export const CAMERA_CONFIG = {
 } as const;
 
 export const STORAGE_KEY = 'stormpass_highscores_v1';
+export const SETTINGS_STORAGE_KEY = 'stormpass_settings_v1';
 export const MAX_HIGH_SCORES = 5;
 export const HUD_EMIT_INTERVAL_MS = 50; // 20 Hz throttled UI snapshots

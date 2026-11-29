@@ -4,6 +4,13 @@ export type GamePhase = 'attract' | 'playing' | 'paused' | 'crashed';
 
 export type CameraMode = 'chase' | 'hood';
 
+export type QualityPreset = 'high' | 'balanced';
+
+export interface UserSettings {
+  touchControls: boolean;
+  quality: QualityPreset;
+}
+
 export interface InputState {
   steerLeft: boolean;
   steerRight: boolean;
@@ -41,6 +48,8 @@ export interface HudSnapshot {
   isScrapingRail: boolean;
   cameraMode: CameraMode;
   isMuted: boolean;
+  touchControlsEnabled: boolean;
+  qualityPreset: QualityPreset;
   nearMissEvent: NearMissEvent | null;
   highScores: HighScoreEntry[];
   isNewRecord: boolean;

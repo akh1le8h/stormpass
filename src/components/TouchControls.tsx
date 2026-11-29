@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
-import type { PointerEvent } from 'react';
+import { type MouseEvent, type PointerEvent, useState } from 'react';
 import type { InputState } from '../game/types';
 
 interface TouchControlsProps {
@@ -11,66 +11,123 @@ export function TouchControls({
   onControlChange,
   nitroActive,
 }: TouchControlsProps) {
+  const [pressedMap, setPressedMap] = useState<Record<keyof InputState, boolean>>({
+    steerLeft: false,
+    steerRight: false,
+    throttle: false,
+    brake: false,
+    nitro: false,
+  });
+
+  const setControl = (control: keyof InputState, active: boolean) => {
+    setPressedMap((prev) =>
+      prev[control] === active ? prev : { ...prev, [control]: active },
+    );
+    onControlChange(control, active);
+  };
+
   const bindPad = (control: keyof InputState) => ({
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      e.currentTarget.setPointerCapture(e.pointerId);
-      onControlChange(control, true);
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore if pointer capture is unavailable
+      }
+      setControl(control, true);
     },
     onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
       e.preventDefault();
-      onControlChange(control, false);
+      setControl(control, false);
     },
     onPointerCancel: () => {
-      onControlChange(control, false);
+      setControl(control, false);
+    },
+    onLostPointerCapture: () => {
+      setControl(control, false);
+    },
+    onContextMenu: (e: MouseEvent) => {
+      e.preventDefault();
     },
   });
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between p-4 md:hidden">
-      {/* Left-hand steering pads */}
+    <div
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between safe-area-inset"
+      aria-label="Touch driving controls"
+    >
+      {/* Left Thumb Zone: Steer Left & Steer Right */}
       <div className="pointer-events-auto flex items-center gap-3">
         <button
           type="button"
           aria-label="Steer left"
           {...bindPad('steerLeft')}
-          className="flex h-14 w-16 items-center justify-center rounded-xl border border-slate-400/30 bg-[#0a0f22]/88 text-white active:bg-sky-400 active:text-slate-950 touch-none select-none"
+          className={`flex h-16 w-[4.5rem] sm:h-18 sm:w-20 items-center justify-center rounded-xl border transition-colors touch-none select-none cursor-pointer ${
+            pressedMap.steerLeft
+              ? 'border-sky-300 bg-sky-400 text-slate-950'
+              : 'border-slate-400/35 bg-[#0a0f22]/88 text-white'
+          }`}
         >
-          <ChevronLeft className="h-7 w-7" />
+          <ChevronLeft className="h-8 w-8" />
         </button>
+
         <button
           type="button"
           aria-label="Steer right"
           {...bindPad('steerRight')}
-          className="flex h-14 w-16 items-center justify-center rounded-xl border border-slate-400/30 bg-[#0a0f22]/88 text-white active:bg-sky-400 active:text-slate-950 touch-none select-none"
+          className={`flex h-16 w-[4.5rem] sm:h-18 sm:w-20 items-center justify-center rounded-xl border transition-colors touch-none select-none cursor-pointer ${
+            pressedMap.steerRight
+              ? 'border-sky-300 bg-sky-400 text-slate-950'
+              : 'border-slate-400/35 bg-[#0a0f22]/88 text-white'
+          }`}
         >
-          <ChevronRight className="h-7 w-7" />
+          <ChevronRight className="h-8 w-8" />
         </button>
       </div>
 
-      {/* Right-hand Brake & Nitro pads */}
-      <div className="pointer-events-auto flex items-center gap-3">
-        <button
-          type="button"
-          aria-label="Brake"
-          {...bindPad('brake')}
-          className="flex h-14 px-4 items-center justify-center rounded-xl border border-rose-400/35 bg-[#0a0f22]/88 text-xs font-semibold text-rose-300 active:bg-rose-500 active:text-white touch-none select-none"
-        >
-          Brake
-        </button>
+      {/* Right Thumb Zone: Nitro (top), Brake & Gas/Throttle (bottom) */}
+      <div className="pointer-events-auto flex flex-col items-end gap-2.5">
         <button
           type="button"
           aria-label="Nitro boost"
           {...bindPad('nitro')}
-          className={`flex h-14 px-4 items-center justify-center gap-1.5 rounded-xl border text-xs font-semibold touch-none select-none ${
-            nitroActive
-              ? 'border-sky-300 bg-sky-400 text-slate-950'
-              : 'border-sky-400/40 bg-[#0a0f22]/88 text-sky-300 active:bg-sky-400 active:text-slate-950'
+          className={`flex h-12 min-w-[9.5rem] sm:min-w-[10.5rem] items-center justify-center gap-1.5 rounded-xl border px-4 text-xs font-semibold tracking-wide transition-colors touch-none select-none cursor-pointer ${
+            nitroActive || pressedMap.nitro
+              ? 'border-sky-200 bg-sky-400 text-slate-950'
+              : 'border-sky-400/45 bg-[#0a0f22]/88 text-sky-300'
           }`}
         >
           <Flame className="h-4 w-4" />
           <span>Nitro</span>
         </button>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            aria-label="Brake"
+            {...bindPad('brake')}
+            className={`flex h-16 w-[4.5rem] sm:w-20 items-center justify-center rounded-xl border text-xs font-semibold transition-colors touch-none select-none cursor-pointer ${
+              pressedMap.brake
+                ? 'border-rose-300 bg-rose-500 text-white'
+                : 'border-rose-400/40 bg-[#0a0f22]/88 text-rose-300'
+            }`}
+          >
+            Brake
+          </button>
+
+          <button
+            type="button"
+            aria-label="Throttle"
+            {...bindPad('throttle')}
+            className={`flex h-16 w-[4.5rem] sm:w-20 items-center justify-center rounded-xl border text-xs font-semibold transition-colors touch-none select-none cursor-pointer ${
+              pressedMap.throttle
+                ? 'border-white bg-slate-100 text-slate-950'
+                : 'border-slate-300/40 bg-[#0a0f22]/88 text-white'
+            }`}
+          >
+            Gas
+          </button>
+        </div>
       </div>
     </div>
   );

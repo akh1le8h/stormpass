@@ -5,6 +5,7 @@ import { getRoadAbsX, getRoadAbsY, getRoadSlopeX } from './roadMath';
 
 const SUBS = ROAD.CHUNK_SUBDIVISIONS;
 const POSTS_PER_CHUNK_SIDE = 6;
+const CATEYES_PER_CHUNK = 4; // 4 longitudinal rows per 30m chunk (every 7.5m)
 const TREES_PER_CHUNK = 16;
 
 interface RoadChunk {
@@ -20,6 +21,10 @@ interface RoadChunk {
   leftCliffGeo: THREE.BufferGeometry;
   rightCliffGeo: THREE.BufferGeometry;
   postsMesh: THREE.InstancedMesh;
+  centerCatEyes: THREE.InstancedMesh;
+  laneCatEyes: THREE.InstancedMesh;
+  railReflectorsLeft: THREE.InstancedMesh;
+  railReflectorsRight: THREE.InstancedMesh;
   pineTrunks: THREE.InstancedMesh;
   pineBottomCones: THREE.InstancedMesh;
   pineMidCones: THREE.InstancedMesh;
@@ -29,13 +34,11 @@ interface RoadChunk {
 const _dummy = new THREE.Object3D();
 const _color = new THREE.Color();
 
-/** Deterministic pseudo-random helper seeded by chunk index & slot. */
 function hash01(seed: number): number {
   const x = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
   return x - Math.floor(x);
 }
 
-/** Creates an indexed grid BufferGeometry (cols x rows) ready for in-place vertex deformation. */
 function createRibbonGeometry(
   cols: number,
   rows: number,
@@ -60,7 +63,6 @@ function createRibbonGeometry(
       const b = a + 1;
       const d = (r + 1) * (cols + 1) + c;
       const e = d + 1;
-      // Front-facing upward (+Y) when row increases along -Z and col increases along +X
       indices.push(a, b, e);
       indices.push(a, e, d);
     }
@@ -80,9 +82,9 @@ function createRibbonGeometry(
 }
 
 /**
- * Manages the recycled treadmill pool of 12 curved mountain-pass chunks:
- * dark wet asphalt ribbon, double-sided steel guardrails with posts,
- * steep low-poly alpine cliff walls, and instanced multi-tiered pine trees.
+ * Recycled treadmill pool of 12 curved mountain-pass chunks with wet PBR asphalt,
+ * retroreflective cat-eye road studs, guardrail reflectors, normal-mapped granite cliffs,
+ * and instanced composite pine trees.
  */
 export class RoadTreadmill {
   readonly root = new THREE.Group();
@@ -91,9 +93,13 @@ export class RoadTreadmill {
   private maxChunkIndex = -1;
 
   constructor(materials: MaterialLibrary, isSoftwareGl: boolean) {
-    // Shared instanced geometries for guardrail posts and 3-tier composite pines
     const postGeo = new THREE.BoxGeometry(0.14, 0.85, 0.14);
     postGeo.translate(0, 0.425, 0);
+
+    const catEyeGeo = new THREE.BoxGeometry(0.14, 0.04, 0.22);
+    catEyeGeo.translate(0, 0.02, 0);
+
+    const railRefGeo = new THREE.BoxGeometry(0.06, 0.12, 0.26);
 
     const trunkGeo = new THREE.CylinderGeometry(0.14, 0.28, 2.2, 6);
     trunkGeo.translate(0, 1.1, 0);
@@ -109,6 +115,8 @@ export class RoadTreadmill {
 
     this.sharedGeos.push(
       postGeo,
+      catEyeGeo,
+      railRefGeo,
       trunkGeo,
       coneBottomGeo,
       coneMidGeo,
@@ -118,13 +126,11 @@ export class RoadTreadmill {
     for (let i = 0; i < ROAD.CHUNK_COUNT; i++) {
       const group = new THREE.Group();
 
-      // Road asphalt ribbon (1 col across width, SUBS rows along length)
       const roadGeo = createRibbonGeometry(1, SUBS, false);
       const roadMesh = new THREE.Mesh(roadGeo, materials.asphalt);
       roadMesh.receiveShadow = !isSoftwareGl;
       group.add(roadMesh);
 
-      // Left & right steel guardrail W-beams (3 profile points: bottom, front-face, top)
       const leftRailGeo = createRibbonGeometry(2, SUBS, false);
       const leftRailMesh = new THREE.Mesh(leftRailGeo, materials.guardrail);
       leftRailMesh.castShadow = !isSoftwareGl;
@@ -137,7 +143,6 @@ export class RoadTreadmill {
       rightRailMesh.receiveShadow = !isSoftwareGl;
       group.add(rightRailMesh);
 
-      // Steep low-poly rock cliff walls flanking both sides (5 cross-section cols)
       const leftCliffGeo = createRibbonGeometry(5, SUBS, true);
       const leftCliffMesh = new THREE.Mesh(leftCliffGeo, materials.cliff);
       leftCliffMesh.receiveShadow = !isSoftwareGl;
@@ -148,7 +153,6 @@ export class RoadTreadmill {
       rightCliffMesh.receiveShadow = !isSoftwareGl;
       group.add(rightCliffMesh);
 
-      // Guardrail vertical support posts
       const postsMesh = new THREE.InstancedMesh(
         postGeo,
         materials.guardrailPost,
@@ -157,7 +161,41 @@ export class RoadTreadmill {
       postsMesh.frustumCulled = false;
       group.add(postsMesh);
 
-      // Composite 4-part pine trees (trunk + 3 foliage tiers) via InstancedMesh
+      // Retroreflective cat-eyes along center divider (amber) & dashed lanes (white)
+      const centerCatEyes = new THREE.InstancedMesh(
+        catEyeGeo,
+        materials.catEyeAmber,
+        CATEYES_PER_CHUNK,
+      );
+      centerCatEyes.frustumCulled = false;
+      group.add(centerCatEyes);
+
+      const laneCatEyes = new THREE.InstancedMesh(
+        catEyeGeo,
+        materials.catEyeWhite,
+        CATEYES_PER_CHUNK * 2,
+      );
+      laneCatEyes.frustumCulled = false;
+      group.add(laneCatEyes);
+
+      // Guardrail reflector tabs guiding the driver's eye through foggy S-curves
+      const railReflectorsLeft = new THREE.InstancedMesh(
+        railRefGeo,
+        materials.railReflectorRed,
+        POSTS_PER_CHUNK_SIDE,
+      );
+      railReflectorsLeft.frustumCulled = false;
+      group.add(railReflectorsLeft);
+
+      const railReflectorsRight = new THREE.InstancedMesh(
+        railRefGeo,
+        materials.catEyeWhite,
+        POSTS_PER_CHUNK_SIDE,
+      );
+      railReflectorsRight.frustumCulled = false;
+      group.add(railReflectorsRight);
+
+      // Composite 4-part pine trees
       const pineTrunks = new THREE.InstancedMesh(
         trunkGeo,
         materials.pineTrunk,
@@ -201,6 +239,10 @@ export class RoadTreadmill {
         leftCliffGeo,
         rightCliffGeo,
         postsMesh,
+        centerCatEyes,
+        laneCatEyes,
+        railReflectorsLeft,
+        railReflectorsRight,
         pineTrunks,
         pineBottomCones,
         pineMidCones,
@@ -214,10 +256,6 @@ export class RoadTreadmill {
     this.reset(0);
   }
 
-  /**
-   * Repositions all 12 chunks cleanly starting 1 chunk behind the player and extending
-   * 11 chunks (330m) ahead past the indigo fog horizon.
-   */
   reset(playerDistance: number): void {
     const startIndex = Math.floor(playerDistance / ROAD.CHUNK_LENGTH) - 1;
     this.maxChunkIndex = startIndex - 1;
@@ -228,10 +266,6 @@ export class RoadTreadmill {
     this.update(playerDistance);
   }
 
-  /**
-   * Advances chunk treadmill world positions relative to playerDistance and recycles
-   * chunks that scroll behind the camera to the far horizon.
-   */
   update(playerDistance: number): void {
     const anchorX = getRoadAbsX(playerDistance);
     const anchorY = getRoadAbsY(playerDistance);
@@ -275,8 +309,6 @@ export class RoadTreadmill {
 
     const halfW = ROAD.HALF_WIDTH;
     const railX = ROAD.RAIL_OFFSET_X;
-
-    // Cross-section profile offsets for flanking alpine cliffs (shoulder -> rocky rise -> peak -> outer drop)
     const cliffOffsetsX = [0.0, 2.8, 7.2, 14.5, 24.0, 36.0];
 
     for (let r = 0; r <= SUBS; r++) {
@@ -286,30 +318,24 @@ export class RoadTreadmill {
       const cy = getRoadAbsY(s) - chunk.anchorAbsY;
       const lz = -t * ROAD.CHUNK_LENGTH;
 
-      // 1. Road ribbon vertices (2 cols: left edge, right edge)
       const roadIdx = r * 2;
       roadPos.setXYZ(roadIdx, cx - halfW, cy, lz);
       roadPos.setXYZ(roadIdx + 1, cx + halfW, cy, lz);
 
-      // 2. Left & right steel guardrail beam ribbons (3 profile verts per row)
       const railIdx = r * 3;
-      // Left rail (inner face faces +X toward road)
       leftRailPos.setXYZ(railIdx, cx - railX - 0.12, cy + 0.86, lz);
       leftRailPos.setXYZ(railIdx + 1, cx - railX + 0.08, cy + 0.86, lz);
       leftRailPos.setXYZ(railIdx + 2, cx - railX + 0.08, cy + 0.48, lz);
 
-      // Right rail (inner face faces -X toward road)
       rightRailPos.setXYZ(railIdx, cx + railX - 0.08, cy + 0.48, lz);
       rightRailPos.setXYZ(railIdx + 1, cx + railX - 0.08, cy + 0.86, lz);
       rightRailPos.setXYZ(railIdx + 2, cx + railX + 0.12, cy + 0.86, lz);
 
-      // 3. Steep jagged alpine cliff walls (world-space deterministic ridge height based on `s` so seams match!)
       const globalRowIndex = chunkIndex * SUBS + r;
 
       for (let c = 0; c <= 5; c++) {
         const distFromRoad = cliffOffsetsX[c];
 
-        // Left cliff (goes from outer far left c=0 to road shoulder c=5 so triangle winding faces upward/inward)
         const leftC = 5 - c;
         const leftDist = cliffOffsetsX[leftC];
         const leftNoise =
@@ -329,17 +355,10 @@ export class RoadTreadmill {
                     : 16.0;
 
         const lIdx = r * 6 + c;
-        leftCliffPos.setXYZ(
-          lIdx,
-          cx - halfW - leftDist,
-          cy + leftH,
-          lz,
-        );
-        // Subtle alpine slate-blue rock vertex shading (lighter frosted crags higher up)
-        const lShade = 0.72 + Math.min(0.45, Math.max(0, leftH / 26)) * 0.65;
-        leftCliffCol.setXYZ(lIdx, 0.58 * lShade, 0.67 * lShade, 0.86 * lShade);
+        leftCliffPos.setXYZ(lIdx, cx - halfW - leftDist, cy + leftH, lz);
+        const lShade = 0.56 + Math.min(0.45, Math.max(0, leftH / 26)) * 0.58;
+        leftCliffCol.setXYZ(lIdx, 0.52 * lShade, 0.6 * lShade, 0.78 * lShade);
 
-        // Right cliff (goes from road shoulder c=0 outward to far right c=5)
         const rightNoise =
           Math.sin(globalRowIndex * 0.72 + c * 2.1 + 4.0) * 2.0 +
           Math.cos(globalRowIndex * 1.28 + c * 1.1 + 2.2) * 1.25;
@@ -357,14 +376,9 @@ export class RoadTreadmill {
                     : 16.5;
 
         const rIdx = r * 6 + c;
-        rightCliffPos.setXYZ(
-          rIdx,
-          cx + halfW + distFromRoad,
-          cy + rightH,
-          lz,
-        );
-        const rShade = 0.72 + Math.min(0.45, Math.max(0, rightH / 26)) * 0.65;
-        rightCliffCol.setXYZ(rIdx, 0.58 * rShade, 0.67 * rShade, 0.86 * rShade);
+        rightCliffPos.setXYZ(rIdx, cx + halfW + distFromRoad, cy + rightH, lz);
+        const rShade = 0.56 + Math.min(0.45, Math.max(0, rightH / 26)) * 0.58;
+        rightCliffCol.setXYZ(rIdx, 0.52 * rShade, 0.6 * rShade, 0.78 * rShade);
       }
     }
 
@@ -390,7 +404,7 @@ export class RoadTreadmill {
     chunk.rightCliffGeo.computeVertexNormals();
     chunk.rightCliffGeo.computeBoundingSphere();
 
-    // 4. Guardrail posts along left and right edges
+    // Guardrail posts + retroreflective guardrail tabs
     let postIdx = 0;
     for (let p = 0; p < POSTS_PER_CHUNK_SIDE; p++) {
       const t = (p + 0.5) / POSTS_PER_CHUNK_SIDE;
@@ -407,21 +421,64 @@ export class RoadTreadmill {
         _dummy.updateMatrix();
         chunk.postsMesh.setMatrixAt(postIdx++, _dummy.matrix);
       }
+
+      // Left guardrail reflector (crimson-amber oncoming edge)
+      _dummy.position.set(cx - railX + 0.11, cy + 0.72, lz);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      chunk.railReflectorsLeft.setMatrixAt(p, _dummy.matrix);
+
+      // Right guardrail reflector (crisp white forward edge)
+      _dummy.position.set(cx + railX - 0.11, cy + 0.72, lz);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      chunk.railReflectorsRight.setMatrixAt(p, _dummy.matrix);
     }
     chunk.postsMesh.instanceMatrix.needsUpdate = true;
+    chunk.railReflectorsLeft.instanceMatrix.needsUpdate = true;
+    chunk.railReflectorsRight.instanceMatrix.needsUpdate = true;
 
-    // 5. Flanking alpine pine trees (composite 4-part instanced meshes, grounded on shoulder slopes)
+    // Embedded road cat-eye studs (center amber + lane divider white)
+    let laneEyeIdx = 0;
+    for (let e = 0; e < CATEYES_PER_CHUNK; e++) {
+      const t = (e + 0.5) / CATEYES_PER_CHUNK;
+      const s = chunk.s0 + t * ROAD.CHUNK_LENGTH;
+      const cx = getRoadAbsX(s) - chunk.anchorAbsX;
+      const cy = getRoadAbsY(s) - chunk.anchorAbsY;
+      const lz = -t * ROAD.CHUNK_LENGTH;
+      const yaw = -Math.atan(getRoadSlopeX(s));
+
+      _dummy.position.set(cx, cy + 0.015, lz);
+      _dummy.rotation.set(0, yaw, 0);
+      _dummy.scale.set(1, 1, 1);
+      _dummy.updateMatrix();
+      chunk.centerCatEyes.setMatrixAt(e, _dummy.matrix);
+
+      for (const laneDiv of [-3.5, 3.5]) {
+        _dummy.position.set(cx + laneDiv, cy + 0.015, lz);
+        _dummy.rotation.set(0, yaw, 0);
+        _dummy.scale.set(1, 1, 1);
+        _dummy.updateMatrix();
+        chunk.laneCatEyes.setMatrixAt(laneEyeIdx++, _dummy.matrix);
+      }
+    }
+    chunk.centerCatEyes.instanceMatrix.needsUpdate = true;
+    chunk.laneCatEyes.instanceMatrix.needsUpdate = true;
+
+    // Flanking alpine pine trees
     for (let ti = 0; ti < TREES_PER_CHUNK; ti++) {
       const seed = chunkIndex * 97 + ti * 13.7;
       const side = ti % 2 === 0 ? -1 : 1;
-      const t = (Math.floor(ti / 2) + hash01(seed) * 0.85) / (TREES_PER_CHUNK / 2);
+      const t =
+        (Math.floor(ti / 2) + hash01(seed) * 0.85) / (TREES_PER_CHUNK / 2);
       const s = chunk.s0 + t * ROAD.CHUNK_LENGTH;
       const cx = getRoadAbsX(s) - chunk.anchorAbsX;
       const cy = getRoadAbsY(s) - chunk.anchorAbsY;
       const lz = -t * ROAD.CHUNK_LENGTH;
 
       const lateralDist = halfW + 2.4 + hash01(seed + 1.3) * 5.8;
-      // Approximate cliff slope height at lateralDist so every trunk base embeds cleanly without floating
       const slopeRise = Math.max(0, (lateralDist - halfW - 1.4) * 0.52);
       const scale = 0.82 + hash01(seed + 2.9) * 0.48;
       const rotY = hash01(seed + 4.1) * Math.PI * 2;
@@ -437,13 +494,12 @@ export class RoadTreadmill {
       chunk.pineMidCones.setMatrixAt(ti, _dummy.matrix);
       chunk.pineTopCones.setMatrixAt(ti, _dummy.matrix);
 
-      // Subtle dark blue-green evergreen tint variation per tree
       const tint = 0.78 + hash01(seed + 7.4) * 0.42;
-      _color.setRGB(0.06 * tint, 0.14 * tint, 0.17 * tint);
+      _color.setRGB(0.055 * tint, 0.135 * tint, 0.165 * tint);
       chunk.pineBottomCones.setColorAt(ti, _color);
-      _color.setRGB(0.075 * tint, 0.165 * tint, 0.195 * tint);
+      _color.setRGB(0.07 * tint, 0.16 * tint, 0.19 * tint);
       chunk.pineMidCones.setColorAt(ti, _color);
-      _color.setRGB(0.095 * tint, 0.19 * tint, 0.23 * tint);
+      _color.setRGB(0.09 * tint, 0.185 * tint, 0.225 * tint);
       chunk.pineTopCones.setColorAt(ti, _color);
     }
 
@@ -470,6 +526,10 @@ export class RoadTreadmill {
       chunk.leftCliffGeo.dispose();
       chunk.rightCliffGeo.dispose();
       chunk.postsMesh.dispose();
+      chunk.centerCatEyes.dispose();
+      chunk.laneCatEyes.dispose();
+      chunk.railReflectorsLeft.dispose();
+      chunk.railReflectorsRight.dispose();
       chunk.pineTrunks.dispose();
       chunk.pineBottomCones.dispose();
       chunk.pineMidCones.dispose();

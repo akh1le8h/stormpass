@@ -1,5 +1,9 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { AudioEngine } from './AudioEngine';
 import { evaluateCollisions } from './collision';
 import {
@@ -20,7 +24,12 @@ import {
   getRoadYaw,
 } from './roadMath';
 import { RoadTreadmill } from './RoadTreadmill';
-import { loadHighScores, recordHighScore } from './storage';
+import {
+  loadHighScores,
+  loadUserSettings,
+  recordHighScore,
+  saveUserSettings,
+} from './storage';
 import { TrafficManager } from './TrafficManager';
 import type {
   CameraMode,
@@ -29,6 +38,7 @@ import type {
   HudSnapshot,
   InputState,
   NearMissEvent,
+  QualityPreset,
 } from './types';
 import { createPlayerCoupe, type PlayerRig } from './vehicles';
 
@@ -38,7 +48,8 @@ const _camLookTarget = new THREE.Vector3();
 function detectSoftwareWebGL(): boolean {
   try {
     const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
+    const gl =
+      probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
     if (!gl) return true;
     const ext = gl.getExtension('WEBGL_debug_renderer_info');
     const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -56,9 +67,13 @@ export class GameEngine {
   private readonly isSoftwareGl: boolean;
 
   private renderer: THREE.WebGLRenderer | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
   private scene!: THREE.Scene;
   private camera!: THREE.PerspectiveCamera;
   private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private skyDomeGeo: THREE.SphereGeometry | null = null;
+  private skyDomeMesh: THREE.Mesh | null = null;
   private materials!: MaterialLibrary;
   private playerRig!: PlayerRig;
   private treadmill!: RoadTreadmill;
@@ -69,12 +84,16 @@ export class GameEngine {
 
   private moonLight!: THREE.DirectionalLight;
 
-  // Game loop timing (never uses deprecated THREE.Clock)
+  // Game loop timing (strictly avoids deprecated THREE.Clock)
   private frameId = 0;
   private timeoutId = 0;
   private lastTimestamp = 0;
   private lastHudEmit = 0;
   private disposed = false;
+
+  // User settings (auto-detected for Android/mobile + persisted)
+  private touchControlsEnabled: boolean;
+  private qualityPreset: QualityPreset;
 
   // Core simulation state
   private phase: GamePhase = 'attract';
@@ -116,6 +135,10 @@ export class GameEngine {
     this.isSoftwareGl = detectSoftwareWebGL();
     this.highScores = loadHighScores();
 
+    const savedSettings = loadUserSettings();
+    this.touchControlsEnabled = savedSettings.touchControls;
+    this.qualityPreset = savedSettings.quality;
+
     this.input = new InputController({
       onToggleCamera: () => this.toggleCameraMode(),
       onToggleMute: () => this.toggleMute(),
@@ -136,12 +159,21 @@ export class GameEngine {
     if (ok) {
       this.input.attach();
       window.addEventListener('resize', this.handleResize);
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
       this.resetToAttract();
       this.lastTimestamp = performance.now();
       this.scheduleNextFrame();
     } else {
       this.emitHudSnapshot(true);
     }
+  }
+
+  private getTargetPixelRatio(): number {
+    if (this.isSoftwareGl) return 1;
+    const dpr = window.devicePixelRatio || 1;
+    return this.qualityPreset === 'high'
+      ? Math.min(dpr, 2)
+      : Math.min(dpr, 1.5);
   }
 
   private initThree(): boolean {
@@ -157,14 +189,13 @@ export class GameEngine {
         powerPreference: 'high-performance',
       });
       renderer.setSize(width, height);
-      renderer.setPixelRatio(
-        this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
-      );
+      renderer.setPixelRatio(this.getTargetPixelRatio());
       renderer.outputColorSpace = THREE.SRGBColorSpace;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.16;
-      renderer.shadowMap.enabled = !this.isSoftwareGl;
-      // Use PCFShadowMap (not removed PCFSoftShadowMap)
+      renderer.toneMappingExposure = 1.12;
+      renderer.shadowMap.enabled =
+        !this.isSoftwareGl && this.qualityPreset === 'high';
+      // Explicitly use PCFShadowMap (not removed PCFSoftShadowMap)
       renderer.shadowMap.type = THREE.PCFShadowMap;
 
       renderer.domElement.style.display = 'block';
@@ -186,15 +217,15 @@ export class GameEngine {
       // Scene + deep indigo storm dusk fog
       const scene = new THREE.Scene();
       scene.background = new THREE.Color(COLORS.FOG_HEX);
-      scene.fog = new THREE.FogExp2(COLORS.FOG_HEX, 0.0112);
+      scene.fog = new THREE.FogExp2(COLORS.FOG_HEX, 0.0108);
       this.scene = scene;
 
-      // Procedural Studio PMREM reflection map for glossy wet asphalt & clearcoat paint
+      // Procedural Studio PMREM reflection map for glossy wet asphalt puddles & clearcoat paint
       const pmrem = new THREE.PMREMGenerator(renderer);
       const roomEnv = new RoomEnvironment();
       this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
       scene.environment = this.envRenderTarget.texture;
-      scene.environmentIntensity = 0.58;
+      scene.environmentIntensity = 0.68;
       roomEnv.dispose();
       pmrem.dispose();
 
@@ -213,13 +244,13 @@ export class GameEngine {
       const hemi = new THREE.HemisphereLight(
         COLORS.SKY_HEMI_HEX,
         COLORS.GROUND_HEMI_HEX,
-        1.05,
+        1.08,
       );
       scene.add(hemi);
 
-      const moonLight = new THREE.DirectionalLight(COLORS.MOON_KEY_HEX, 1.45);
+      const moonLight = new THREE.DirectionalLight(COLORS.MOON_KEY_HEX, 1.55);
       moonLight.position.set(-22, 34, 16);
-      moonLight.castShadow = !this.isSoftwareGl;
+      moonLight.castShadow = !this.isSoftwareGl && this.qualityPreset === 'high';
       moonLight.shadow.mapSize.width = 1024;
       moonLight.shadow.mapSize.height = 1024;
       moonLight.shadow.camera.near = 2;
@@ -234,15 +265,21 @@ export class GameEngine {
       scene.add(moonLight.target);
       this.moonLight = moonLight;
 
-      const rimLight = new THREE.DirectionalLight(COLORS.RIM_LIGHT_HEX, 0.65);
+      const rimLight = new THREE.DirectionalLight(COLORS.RIM_LIGHT_HEX, 0.72);
       rimLight.position.set(18, 12, -32);
       scene.add(rimLight);
 
       // Materials & scene subsystems
       this.materials = createMaterialLibrary(renderer);
+
+      // Procedural twilight storm sky dome
+      this.skyDomeGeo = new THREE.SphereGeometry(375, 24, 16);
+      this.skyDomeMesh = new THREE.Mesh(this.skyDomeGeo, this.materials.skyDome);
+      scene.add(this.skyDomeMesh);
+
       this.treadmill = new RoadTreadmill(this.materials, this.isSoftwareGl);
       this.traffic = new TrafficManager(this.materials, this.isSoftwareGl);
-      this.effects = new EffectsManager(this.materials);
+      this.effects = new EffectsManager(this.materials, this.qualityPreset);
       this.playerRig = createPlayerCoupe(this.materials, this.isSoftwareGl);
 
       scene.add(this.treadmill.root);
@@ -250,7 +287,24 @@ export class GameEngine {
       scene.add(this.effects.root);
       scene.add(this.playerRig.root);
 
+      // Selective cinematic HDR Bloom pipeline (used on GPU High Quality; bypassed on Balanced / SoftwareGL)
       if (!this.isSoftwareGl) {
+        const composer = new EffectComposer(renderer);
+        composer.setPixelRatio(this.getTargetPixelRatio());
+        composer.setSize(width, height);
+        composer.addPass(new RenderPass(scene, camera));
+
+        const bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(Math.max(1, width / 2), Math.max(1, height / 2)),
+          0.44, // subtle photographic headlight/taillight glow strength
+          0.52, // soft mist halation radius
+          0.95, // high threshold so only emissive lights, flames, sparks & cat-eyes bloom
+        );
+        composer.addPass(bloomPass);
+        composer.addPass(new OutputPass());
+
+        this.composer = composer;
+        this.bloomPass = bloomPass;
         renderer.compile(scene, camera);
       }
 
@@ -279,6 +333,7 @@ export class GameEngine {
   togglePause(): void {
     if (this.phase === 'playing') {
       this.phase = 'paused';
+      this.input.clearAll();
       this.audio.updateContinuous(0, false, false, false);
       this.emitHudSnapshot(true);
     } else if (this.phase === 'paused') {
@@ -299,6 +354,57 @@ export class GameEngine {
     this.emitHudSnapshot(true);
   }
 
+  setTouchControlsEnabled(enabled: boolean): void {
+    this.touchControlsEnabled = enabled;
+    if (!enabled) {
+      this.input.clearAll();
+    }
+    saveUserSettings({
+      touchControls: this.touchControlsEnabled,
+      quality: this.qualityPreset,
+    });
+    this.emitHudSnapshot(true);
+  }
+
+  setQualityPreset(preset: QualityPreset): void {
+    this.qualityPreset = preset;
+    saveUserSettings({
+      touchControls: this.touchControlsEnabled,
+      quality: this.qualityPreset,
+    });
+
+    if (this.renderer) {
+      const targetPr = this.getTargetPixelRatio();
+      this.renderer.setPixelRatio(targetPr);
+      const enableShadows = !this.isSoftwareGl && preset === 'high';
+      this.renderer.shadowMap.enabled = enableShadows;
+      this.moonLight.castShadow = enableShadows;
+
+      const width = Math.max(1, this.container.clientWidth || window.innerWidth);
+      const height = Math.max(
+        1,
+        this.container.clientHeight || window.innerHeight,
+      );
+      this.renderer.setSize(width, height);
+      if (this.composer) {
+        this.composer.setPixelRatio(targetPr);
+        this.composer.setSize(width, height);
+      }
+      if (this.bloomPass) {
+        this.bloomPass.resolution.set(
+          Math.max(1, width / 2),
+          Math.max(1, height / 2),
+        );
+      }
+    }
+
+    if (this.effects) {
+      this.effects.setQuality(preset);
+    }
+
+    this.emitHudSnapshot(true);
+  }
+
   setTouchControl(control: keyof InputState, pressed: boolean): void {
     if (pressed) {
       this.audio.unlock();
@@ -313,8 +419,7 @@ export class GameEngine {
     this.phase = nextPhase;
     this.distance = 0;
     this.score = 0;
-    this.speed =
-      nextPhase === 'attract' ? 32.0 : PLAYER.BASE_CRUISE_SPEED;
+    this.speed = nextPhase === 'attract' ? 32.0 : PLAYER.BASE_CRUISE_SPEED;
     this.lateralOffset = PLAYER.INITIAL_LANE_X;
     this.lateralVelocity = 0;
     this.chassisRoll = 0;
@@ -343,12 +448,12 @@ export class GameEngine {
     this.traffic.reset(true);
     this.effects.reset();
 
-    // Reset player transform
     this.playerRig.root.position.set(this.lateralOffset, 0, 0);
     this.playerRig.root.rotation.set(0, 0, 0);
     this.playerRig.bodyPivot.rotation.set(0, 0, 0);
-    this.materials.playerTaillight.emissiveIntensity = 2.0;
-    this.playerRig.brakeLightGlow.intensity = 2.4;
+    this.materials.playerTaillight.emissiveIntensity = 2.2;
+    this.materials.playerRoadReflectRed.opacity = 0.36;
+    this.playerRig.brakeLightGlow.intensity = 2.8;
     for (const f of this.playerRig.nitroFlames) {
       f.visible = false;
     }
@@ -399,7 +504,7 @@ export class GameEngine {
     if (this.disposed || !this.renderer) return;
 
     const now = performance.now();
-    // Clamp delta-time strictly to 0.05s to prevent physics tunneling on tab switches
+    // Clamp delta-time strictly to 0.05s
     const dt = Math.min(Math.max((now - this.lastTimestamp) / 1000, 0.001), 0.05);
     this.lastTimestamp = now;
 
@@ -411,7 +516,20 @@ export class GameEngine {
       this.stepCrashed(dt);
     }
 
-    this.renderer.render(this.scene, this.camera);
+    if (this.skyDomeMesh) {
+      this.skyDomeMesh.position.set(
+        this.camera.position.x,
+        this.camera.position.y - 10,
+        this.camera.position.z,
+      );
+    }
+
+    // Use selective HDR Bloom composer on High GPU mode; direct render on Balanced / Android / SoftwareGL
+    if (!this.isSoftwareGl && this.qualityPreset === 'high' && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
 
     if (now - this.lastHudEmit >= HUD_EMIT_INTERVAL_MS) {
       this.emitHudSnapshot(false);
@@ -420,14 +538,10 @@ export class GameEngine {
     this.scheduleNextFrame();
   }
 
-  /**
-   * Autonomous twilight attract-mode cruise behind the Start Overlay.
-   */
   private stepAttract(dt: number): void {
     this.speed = THREE.MathUtils.damp(this.speed, 34.0, 2.5, dt);
     this.distance += this.speed * dt;
 
-    // Gentle lane-keeping autopilot that weaves cleanly around forward traffic
     let targetX: number = ROAD.LANE_CENTERS[2];
     for (let i = 0; i < this.traffic.cars.length; i++) {
       const c = this.traffic.cars[i];
@@ -467,20 +581,16 @@ export class GameEngine {
 
     this.treadmill.update(this.distance);
     this.traffic.update(dt, this.distance, this.speed, true);
-    this.effects.update(dt, this.speed, false, 0, 0, 0);
+    this.effects.update(dt, this.speed, this.lateralOffset, false, 0, 0, 0);
     this.syncPlayerVisuals(dt, steerProxy);
     this.updateCamera(dt, false);
     this.audio.updateContinuous(0, false, false, false);
   }
 
-  /**
-   * Core arcade driving simulation step.
-   */
   private stepPlaying(dt: number): void {
     const inp = this.input.getState();
     const difficulty = getDifficulty(this.distance);
 
-    // 1. Speed, throttle, brake, and rechargeable Nitro Boost
     const minSpeed =
       PLAYER.BASE_MIN_SPEED +
       (PLAYER.MAX_MIN_SPEED - PLAYER.BASE_MIN_SPEED) * difficulty;
@@ -488,7 +598,10 @@ export class GameEngine {
       PLAYER.BASE_TOP_SPEED + PLAYER.DIFFICULTY_TOP_BONUS * difficulty;
 
     const wantsNitro = inp.nitro && !inp.brake;
-    if (wantsNitro && (this.nitroActive ? this.nitro > 0.01 : this.nitro >= PLAYER.NITRO_MIN_START)) {
+    if (
+      wantsNitro &&
+      (this.nitroActive ? this.nitro > 0.01 : this.nitro >= PLAYER.NITRO_MIN_START)
+    ) {
       this.nitroActive = true;
       this.nitro = Math.max(0, this.nitro - PLAYER.NITRO_DRAIN_RATE * dt);
     } else {
@@ -502,20 +615,33 @@ export class GameEngine {
       const nitroTop = normalTopSpeed + PLAYER.NITRO_SPEED_BONUS;
       this.speed = Math.min(nitroTop, this.speed + PLAYER.NITRO_ACCEL_RATE * dt);
     } else if (this.isBraking) {
-      this.speed = Math.max(minSpeed * 0.72, this.speed - PLAYER.BRAKE_DECEL_RATE * dt);
+      this.speed = Math.max(
+        minSpeed * 0.72,
+        this.speed - PLAYER.BRAKE_DECEL_RATE * dt,
+      );
     } else if (inp.throttle) {
-      this.speed = Math.min(normalTopSpeed, this.speed + PLAYER.ACCEL_RATE * dt);
+      this.speed = Math.min(
+        normalTopSpeed,
+        this.speed + PLAYER.ACCEL_RATE * dt,
+      );
     } else {
-      // Natural cruise toward escalating base speed floor
-      const cruiseTarget = Math.max(minSpeed + 5, PLAYER.BASE_CRUISE_SPEED + difficulty * 12);
+      const cruiseTarget = Math.max(
+        minSpeed + 5,
+        PLAYER.BASE_CRUISE_SPEED + difficulty * 12,
+      );
       if (this.speed > cruiseTarget) {
-        this.speed = Math.max(cruiseTarget, this.speed - PLAYER.COAST_DECEL_RATE * dt);
+        this.speed = Math.max(
+          cruiseTarget,
+          this.speed - PLAYER.COAST_DECEL_RATE * dt,
+        );
       } else {
-        this.speed = Math.min(cruiseTarget, this.speed + PLAYER.ACCEL_RATE * 0.45 * dt);
+        this.speed = Math.min(
+          cruiseTarget,
+          this.speed + PLAYER.ACCEL_RATE * 0.45 * dt,
+        );
       }
     }
 
-    // 2. Smooth lateral steering + subtle curve centrifugal pull
     const steerAxis = (inp.steerRight ? 1 : 0) - (inp.steerLeft ? 1 : 0);
     const curvature = getRoadCurvatureX(this.distance);
     const centrifugalPush = THREE.MathUtils.clamp(
@@ -532,14 +658,12 @@ export class GameEngine {
     );
     this.lateralOffset += this.lateralVelocity * dt;
 
-    // 3. Advance world distance & road/traffic systems
     const deltaDist = this.speed * dt;
     this.distance += deltaDist;
 
     this.treadmill.update(this.distance);
     this.traffic.update(dt, this.distance, this.speed, true);
 
-    // 4. Evaluate road-space collisions, guardrail scraping, and Near Misses
     if (this.railNearMissCooldown > 0) {
       this.railNearMissCooldown = Math.max(0, this.railNearMissCooldown - dt);
     }
@@ -560,7 +684,6 @@ export class GameEngine {
     }
 
     if (outcome.scrapingRail) {
-      // Stop outward velocity, bleed speed, shake camera, and reset active combo
       if (
         (outcome.scrapeSide === 1 && this.lateralVelocity > 0) ||
         (outcome.scrapeSide === -1 && this.lateralVelocity < 0)
@@ -578,7 +701,6 @@ export class GameEngine {
       }
     }
 
-    // 5. Process Near Miss triggers & Combo Decay
     if (outcome.nearMisses.length > 0) {
       for (const nm of outcome.nearMisses) {
         if (nm.type === 'rail') {
@@ -624,12 +746,10 @@ export class GameEngine {
       }
     }
 
-    // 6. Continuous score accumulation from distance, speed, and active combo
     const speedFactor = 0.75 + (this.speed / PLAYER.BASE_TOP_SPEED) * 0.9;
     this.score +=
       deltaDist * SCORING.DISTANCE_POINTS_PER_METER * speedFactor * this.combo;
 
-    // 7. Chassis body roll (turns) & pitch (braking nose-dive / nitro squat)
     const targetRoll = -steerAxis * 0.088;
     const targetPitch = this.isBraking ? 0.048 : this.nitroActive ? -0.038 : 0;
     this.chassisRoll = THREE.MathUtils.damp(this.chassisRoll, targetRoll, 9.5, dt);
@@ -640,12 +760,12 @@ export class GameEngine {
       dt,
     );
 
-    // 8. Update sparks, drifting fog, car visuals, camera & audio
     const scrapeX =
       this.lateralOffset + outcome.scrapeSide * (PLAYER.HALF_WIDTH + 0.05);
     this.effects.update(
       dt,
       this.speed,
+      this.lateralOffset,
       this.isScrapingRail,
       scrapeX,
       0,
@@ -671,6 +791,7 @@ export class GameEngine {
     this.nitroActive = false;
     this.isScrapingRail = false;
     this.shakeIntensity = 0.72;
+    this.input.clearAll();
     this.audio.updateContinuous(0, false, false, false);
     this.audio.playCrash();
 
@@ -684,14 +805,20 @@ export class GameEngine {
 
   private stepCrashed(dt: number): void {
     this.crashTimer += dt;
-    // Rapid slowdown with dramatic slight spin & camera pull-back
     this.speed = THREE.MathUtils.damp(this.speed, 0, 4.5, dt);
     this.distance += this.speed * dt;
     this.treadmill.update(this.distance);
     this.traffic.update(dt * 0.28, this.distance, this.speed, false);
-    this.effects.update(dt, Math.max(6, this.speed), false, 0, 0, 0);
+    this.effects.update(
+      dt,
+      Math.max(6, this.speed),
+      this.lateralOffset,
+      false,
+      0,
+      0,
+      0,
+    );
 
-    // Slight crash yaw cant
     this.playerRig.bodyPivot.rotation.y = THREE.MathUtils.damp(
       this.playerRig.bodyPivot.rotation.y,
       0.26,
@@ -716,7 +843,6 @@ export class GameEngine {
     const roadPitch = getRoadPitch(this.distance);
 
     this.playerRig.root.position.set(this.lateralOffset, 0, 0);
-    // Align car heading smoothly with the S-curve + slight steering slip angle
     this.playerRig.root.rotation.set(
       roadPitch,
       roadYaw - steerAxis * 0.065,
@@ -729,32 +855,35 @@ export class GameEngine {
       this.chassisRoll,
     );
 
-    // Keep moon shadow frustum centered near player
     this.moonLight.position.set(this.lateralOffset - 22, 34, 16);
     this.moonLight.target.position.set(this.lateralOffset, 0, -18);
 
-    // Spin wheels
     const wheelDelta = (this.speed * dt) / 0.36;
     for (let i = 0; i < this.playerRig.wheels.length; i++) {
       this.playerRig.wheels[i].rotation.x -= wheelDelta;
     }
 
-    // Taillights brighten vividly when braking
-    const targetTailIntensity = this.isBraking ? 6.2 : 2.1;
+    // Taillights & wet asphalt crimson reflection brighten sharply on braking
+    const targetTailIntensity = this.isBraking ? 6.5 : 2.2;
     this.materials.playerTaillight.emissiveIntensity = THREE.MathUtils.damp(
       this.materials.playerTaillight.emissiveIntensity,
       targetTailIntensity,
       14,
       dt,
     );
+    this.materials.playerRoadReflectRed.opacity = THREE.MathUtils.damp(
+      this.materials.playerRoadReflectRed.opacity,
+      this.isBraking ? 0.78 : 0.36,
+      12,
+      dt,
+    );
     this.playerRig.brakeLightGlow.intensity = THREE.MathUtils.damp(
       this.playerRig.brakeLightGlow.intensity,
-      this.isBraking ? 7.5 : 2.2,
+      this.isBraking ? 8.5 : 2.8,
       14,
       dt,
     );
 
-    // Nitro exhaust flames flicker
     const flicker = 0.85 + Math.random() * 0.45;
     for (const flame of this.playerRig.nitroFlames) {
       flame.visible = this.nitroActive;
@@ -768,7 +897,6 @@ export class GameEngine {
     const roadYaw = getRoadYaw(this.distance);
     const roadPitch = getRoadPitch(this.distance);
 
-    // Decay camera shake
     this.shakeIntensity = THREE.MathUtils.damp(this.shakeIntensity, 0, 8.5, dt);
     const shakeX = (Math.random() - 0.5) * this.shakeIntensity;
     const shakeY = (Math.random() - 0.5) * this.shakeIntensity * 0.7;
@@ -785,9 +913,10 @@ export class GameEngine {
         -28,
       );
     } else {
-      // Dynamic chase camera with subtle lateral lag & crash pullback
-      const pullback = this.phase === 'crashed' ? Math.min(3.5, this.crashTimer * 3.2) : 0;
-      const heightLift = this.phase === 'crashed' ? Math.min(1.6, this.crashTimer * 1.4) : 0;
+      const pullback =
+        this.phase === 'crashed' ? Math.min(3.5, this.crashTimer * 3.2) : 0;
+      const heightLift =
+        this.phase === 'crashed' ? Math.min(1.6, this.crashTimer * 1.4) : 0;
       const nitroOffsetZ = this.nitroActive ? 0.85 : 0;
 
       _camTargetPos.set(
@@ -828,7 +957,6 @@ export class GameEngine {
 
     this.camera.lookAt(_camLookTarget);
 
-    // Dynamic FOV widening with speed & Nitro Boost
     const baseFov =
       this.cameraMode === 'hood'
         ? CAMERA_CONFIG.HOOD_BASE_FOV
@@ -877,6 +1005,8 @@ export class GameEngine {
       isScrapingRail: this.isScrapingRail,
       cameraMode: this.cameraMode,
       isMuted: this.audio.isMuted(),
+      touchControlsEnabled: this.touchControlsEnabled,
+      qualityPreset: this.qualityPreset,
       nearMissEvent: this.nearMissEvent,
       highScores: this.highScores,
       isNewRecord: this.isNewRecord,
@@ -892,15 +1022,36 @@ export class GameEngine {
       1,
       this.container.clientHeight || window.innerHeight,
     );
+    const targetPr = this.getTargetPixelRatio();
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(targetPr);
     this.renderer.setSize(width, height);
+    if (this.composer) {
+      this.composer.setPixelRatio(targetPr);
+      this.composer.setSize(width, height);
+    }
+    if (this.bloomPass) {
+      this.bloomPass.resolution.set(
+        Math.max(1, width / 2),
+        Math.max(1, height / 2),
+      );
+    }
+  };
+
+  private readonly handleVisibilityChange = (): void => {
+    if (document.hidden && this.phase === 'playing') {
+      this.togglePause();
+    } else if (!document.hidden) {
+      this.lastTimestamp = performance.now();
+    }
   };
 
   private readonly handleContextLost = (e: Event): void => {
     e.preventDefault();
     if (this.phase === 'playing') {
       this.phase = 'paused';
+      this.audio.updateContinuous(0, false, false, false);
       this.emitHudSnapshot(true);
     }
   };
@@ -910,9 +1061,6 @@ export class GameEngine {
     this.emitHudSnapshot(true);
   };
 
-  /**
-   * Full deterministic resource cleanup on unmount (zero GPU / memory / listener leaks).
-   */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -920,6 +1068,10 @@ export class GameEngine {
     window.cancelAnimationFrame(this.frameId);
     window.clearTimeout(this.timeoutId);
     window.removeEventListener('resize', this.handleResize);
+    document.removeEventListener(
+      'visibilitychange',
+      this.handleVisibilityChange,
+    );
 
     this.input.detach();
     this.audio.dispose();
@@ -928,10 +1080,22 @@ export class GameEngine {
     if (this.traffic) this.traffic.dispose();
     if (this.effects) this.effects.dispose();
     if (this.playerRig) this.playerRig.dispose();
+    if (this.skyDomeGeo) {
+      this.skyDomeGeo.dispose();
+      this.skyDomeGeo = null;
+    }
     if (this.materials) this.materials.dispose();
     if (this.envRenderTarget) {
       this.envRenderTarget.dispose();
       this.envRenderTarget = null;
+    }
+    if (this.bloomPass) {
+      this.bloomPass.dispose();
+      this.bloomPass = null;
+    }
+    if (this.composer) {
+      this.composer.dispose();
+      this.composer = null;
     }
 
     if (this.renderer) {

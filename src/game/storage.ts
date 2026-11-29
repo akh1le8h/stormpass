@@ -1,5 +1,9 @@
-import { MAX_HIGH_SCORES, STORAGE_KEY } from './constants';
-import type { HighScoreEntry } from './types';
+import {
+  MAX_HIGH_SCORES,
+  SETTINGS_STORAGE_KEY,
+  STORAGE_KEY,
+} from './constants';
+import type { HighScoreEntry, QualityPreset, UserSettings } from './types';
 
 function isValidEntry(value: unknown): value is HighScoreEntry {
   if (!value || typeof value !== 'object') return false;
@@ -14,6 +18,50 @@ function isValidEntry(value: unknown): value is HighScoreEntry {
     Number.isFinite(candidate.maxCombo) &&
     typeof candidate.timestamp === 'number'
   );
+}
+
+export function detectMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  const coarsePointer =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(pointer: coarse)').matches;
+  const hasTouchPoints = (navigator.maxTouchPoints ?? 0) > 0;
+  return uaMobile || (coarsePointer && hasTouchPoints);
+}
+
+export function loadUserSettings(): UserSettings {
+  const isMobile = detectMobileDevice();
+  const defaults: UserSettings = {
+    touchControls: isMobile,
+    quality: isMobile ? 'balanced' : 'high',
+  };
+
+  try {
+    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<UserSettings>;
+    const touchControls =
+      typeof parsed.touchControls === 'boolean'
+        ? parsed.touchControls
+        : defaults.touchControls;
+    const quality: QualityPreset =
+      parsed.quality === 'high' || parsed.quality === 'balanced'
+        ? parsed.quality
+        : defaults.quality;
+    return { touchControls, quality };
+  } catch {
+    return defaults;
+  }
+}
+
+export function saveUserSettings(settings: UserSettings): void {
+  try {
+    window.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // Ignore storage errors in private browsing
+  }
 }
 
 export function loadHighScores(): HighScoreEntry[] {
