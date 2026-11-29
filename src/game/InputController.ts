@@ -14,6 +14,7 @@ export class InputController {
     steerRight: false,
     throttle: false,
     brake: false,
+    handbrake: false,
     nitro: false,
   };
 
@@ -22,6 +23,7 @@ export class InputController {
     steerRight: false,
     throttle: false,
     brake: false,
+    handbrake: false,
     nitro: false,
   };
 
@@ -30,6 +32,7 @@ export class InputController {
     steerRight: false,
     throttle: false,
     brake: false,
+    handbrake: false,
     nitro: false,
   };
 
@@ -62,11 +65,13 @@ export class InputController {
     this.keyState.steerRight = false;
     this.keyState.throttle = false;
     this.keyState.brake = false;
+    this.keyState.handbrake = false;
     this.keyState.nitro = false;
     this.touchState.steerLeft = false;
     this.touchState.steerRight = false;
     this.touchState.throttle = false;
     this.touchState.brake = false;
+    this.touchState.handbrake = false;
     this.touchState.nitro = false;
   }
 
@@ -82,6 +87,8 @@ export class InputController {
     this.combinedState.throttle =
       this.keyState.throttle || this.touchState.throttle;
     this.combinedState.brake = this.keyState.brake || this.touchState.brake;
+    this.combinedState.handbrake =
+      this.keyState.handbrake || this.touchState.handbrake;
     this.combinedState.nitro = this.keyState.nitro || this.touchState.nitro;
     return this.combinedState;
   }
@@ -120,12 +127,16 @@ export class InputController {
       case 'ArrowDown':
         this.keyState.brake = true;
         break;
-      case 'ShiftLeft':
-      case 'ShiftRight':
       case 'Space':
+      case 'KeyE':
         if (!e.repeat && code === 'Space') {
           this.callbacks.onPrimaryAction();
         }
+        this.keyState.handbrake = true;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+      case 'KeyF':
         this.keyState.nitro = true;
         break;
       case 'Enter':
@@ -177,9 +188,13 @@ export class InputController {
       case 'ArrowDown':
         this.keyState.brake = false;
         break;
+      case 'Space':
+      case 'KeyE':
+        this.keyState.handbrake = false;
+        break;
       case 'ShiftLeft':
       case 'ShiftRight':
-      case 'Space':
+      case 'KeyF':
         this.keyState.nitro = false;
         break;
       default:

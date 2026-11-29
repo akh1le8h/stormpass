@@ -1,9 +1,15 @@
 import {
+  isCarUnlocked,
   MAX_HIGH_SCORES,
   SETTINGS_STORAGE_KEY,
   STORAGE_KEY,
 } from './constants';
-import type { HighScoreEntry, QualityPreset, UserSettings } from './types';
+import type {
+  CarId,
+  HighScoreEntry,
+  QualityPreset,
+  UserSettings,
+} from './types';
 
 function isValidEntry(value: unknown): value is HighScoreEntry {
   if (!value || typeof value !== 'object') return false;
@@ -31,11 +37,18 @@ export function detectMobileDevice(): boolean {
   return uaMobile || (coarsePointer && hasTouchPoints);
 }
 
+export function getBestHighScore(scores?: HighScoreEntry[]): number {
+  const list = scores ?? loadHighScores();
+  return list.length > 0 ? list[0].score : 0;
+}
+
 export function loadUserSettings(): UserSettings {
   const isMobile = detectMobileDevice();
+  const bestScore = getBestHighScore();
   const defaults: UserSettings = {
     touchControls: isMobile,
     quality: isMobile ? 'balanced' : 'high',
+    selectedCarId: 'coupe',
   };
 
   try {
@@ -50,7 +63,16 @@ export function loadUserSettings(): UserSettings {
       parsed.quality === 'high' || parsed.quality === 'balanced'
         ? parsed.quality
         : defaults.quality;
-    return { touchControls, quality };
+    const candidateCar: CarId =
+      parsed.selectedCarId === 'coupe' ||
+      parsed.selectedCarId === 'rover' ||
+      parsed.selectedCarId === 'veyron'
+        ? parsed.selectedCarId
+        : 'coupe';
+    const selectedCarId: CarId = isCarUnlocked(candidateCar, bestScore)
+      ? candidateCar
+      : 'coupe';
+    return { touchControls, quality, selectedCarId };
   } catch {
     return defaults;
   }

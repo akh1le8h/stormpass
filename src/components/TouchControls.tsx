@@ -1,134 +1,276 @@
 import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
-import { type MouseEvent, type PointerEvent, useState } from 'react';
+import {
+  memo,
+  type PointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { InputState } from '../game/types';
 
 interface TouchControlsProps {
   onControlChange: (control: keyof InputState, pressed: boolean) => void;
   nitroActive: boolean;
+  isDrifting: boolean;
 }
 
-export function TouchControls({
+interface TouchPadButtonProps {
+  control: keyof InputState;
+  label: string;
+  pressed: boolean;
+  onPressChange: (control: keyof InputState, active: boolean) => void;
+  className: string;
+  children: ReactNode;
+}
+
+/**
+ * Native non-passive touch button immune to Android Chrome / iOS Safari long-press
+ * text selection ("Copy text"), callouts, and multi-touch hold drops.
+ */
+function TouchPadButton({
+  control,
+  label,
+  pressed,
+  onPressChange,
+  className,
+  children,
+}: TouchPadButtonProps) {
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const activeTouchesRef = useRef<Set<number>>(new Set());
+  const mouseDownRef = useRef(false);
+  const callbackRef = useRef(onPressChange);
+  callbackRef.current = onPressChange;
+
+  useEffect(() => {
+    const el = btnRef.current;
+    if (!el) return;
+
+    const syncState = () => {
+      const isActive =
+        activeTouchesRef.current.size > 0 || mouseDownRef.current;
+      callbackRef.current(control, isActive);
+    };
+
+    const handleTouchStart = (e: TouchEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        activeTouchesRef.current.add(e.changedTouches[i].identifier);
+      }
+      syncState();
+    };
+
+    const handleTouchMove = (e: TouchEvent) => {
+      e.preventDefault();
+    };
+
+    const handleTouchEndOrCancel = (e: TouchEvent) => {
+      e.preventDefault();
+      for (let i = 0; i < e.changedTouches.length; i++) {
+        activeTouchesRef.current.delete(e.changedTouches[i].identifier);
+      }
+      syncState();
+    };
+
+    const handleContextMenu = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+
+    const handleSelectStart = (e: Event) => {
+      e.preventDefault();
+    };
+
+    el.addEventListener('touchstart', handleTouchStart, { passive: false });
+    el.addEventListener('touchmove', handleTouchMove, { passive: false });
+    el.addEventListener('touchend', handleTouchEndOrCancel, { passive: false });
+    el.addEventListener('touchcancel', handleTouchEndOrCancel, {
+      passive: false,
+    });
+    el.addEventListener('contextmenu', handleContextMenu);
+    el.addEventListener('selectstart', handleSelectStart);
+
+    return () => {
+      el.removeEventListener('touchstart', handleTouchStart);
+      el.removeEventListener('touchmove', handleTouchMove);
+      el.removeEventListener('touchend', handleTouchEndOrCancel);
+      el.removeEventListener('touchcancel', handleTouchEndOrCancel);
+      el.removeEventListener('contextmenu', handleContextMenu);
+      el.removeEventListener('selectstart', handleSelectStart);
+      activeTouchesRef.current.clear();
+      mouseDownRef.current = false;
+      callbackRef.current(control, false);
+    };
+  }, [control]);
+
+  const handlePointerDown = (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'touch') return;
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture is unavailable
+    }
+    mouseDownRef.current = true;
+    onPressChange(control, true);
+  };
+
+  const handlePointerRelease = (e: PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'touch') return;
+    e.preventDefault();
+    mouseDownRef.current = false;
+    onPressChange(control, activeTouchesRef.current.size > 0);
+  };
+
+  return (
+    <button
+      ref={btnRef}
+      type="button"
+      aria-label={label}
+      aria-pressed={pressed}
+      draggable={false}
+      onPointerDown={handlePointerDown}
+      onPointerUp={handlePointerRelease}
+      onPointerCancel={handlePointerRelease}
+      onLostPointerCapture={handlePointerRelease}
+      className={`game-touch-pad select-none touch-none cursor-pointer ${className}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+export const TouchControls = memo(function TouchControls({
   onControlChange,
   nitroActive,
+  isDrifting,
 }: TouchControlsProps) {
   const [pressedMap, setPressedMap] = useState<Record<keyof InputState, boolean>>({
     steerLeft: false,
     steerRight: false,
     throttle: false,
     brake: false,
+    handbrake: false,
     nitro: false,
   });
 
-  const setControl = (control: keyof InputState, active: boolean) => {
-    setPressedMap((prev) =>
-      prev[control] === active ? prev : { ...prev, [control]: active },
-    );
-    onControlChange(control, active);
-  };
-
-  const bindPad = (control: keyof InputState) => ({
-    onPointerDown: (e: PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore if pointer capture is unavailable
-      }
-      setControl(control, true);
+  const handlePressChange = useCallback(
+    (control: keyof InputState, active: boolean) => {
+      setPressedMap((prev) =>
+        prev[control] === active ? prev : { ...prev, [control]: active },
+      );
+      onControlChange(control, active);
     },
-    onPointerUp: (e: PointerEvent<HTMLButtonElement>) => {
-      e.preventDefault();
-      setControl(control, false);
-    },
-    onPointerCancel: () => {
-      setControl(control, false);
-    },
-    onLostPointerCapture: () => {
-      setControl(control, false);
-    },
-    onContextMenu: (e: MouseEvent) => {
-      e.preventDefault();
-    },
-  });
+    [onControlChange],
+  );
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between safe-area-inset"
+      className="game-touch-pad pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between safe-area-inset"
       aria-label="Touch driving controls"
+      onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Left Thumb Zone: Steer Left & Steer Right */}
+      {/* Left Thumb Zone: Arcade Steering Paddles */}
       <div className="pointer-events-auto flex items-center gap-3">
-        <button
-          type="button"
-          aria-label="Steer left"
-          {...bindPad('steerLeft')}
-          className={`flex h-16 w-[4.5rem] sm:h-18 sm:w-20 items-center justify-center rounded-xl border transition-colors touch-none select-none cursor-pointer ${
+        <TouchPadButton
+          control="steerLeft"
+          label="Steer left"
+          pressed={pressedMap.steerLeft}
+          onPressChange={handlePressChange}
+          className={`clip-chamfer-sm flex h-[4.5rem] w-[4.75rem] sm:h-20 sm:w-22 items-center justify-center border-2 transition-transform duration-75 ${
             pressedMap.steerLeft
-              ? 'border-sky-300 bg-sky-400 text-slate-950'
-              : 'border-slate-400/35 bg-[#0a0f22]/88 text-white'
+              ? 'scale-95 border-cyan-300 bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.55)]'
+              : 'border-cyan-400/35 bg-[#080d1d]/85 text-cyan-100'
           }`}
         >
-          <ChevronLeft className="h-8 w-8" />
-        </button>
+          <ChevronLeft className="pointer-events-none h-9 w-9 stroke-[2.6]" />
+        </TouchPadButton>
 
-        <button
-          type="button"
-          aria-label="Steer right"
-          {...bindPad('steerRight')}
-          className={`flex h-16 w-[4.5rem] sm:h-18 sm:w-20 items-center justify-center rounded-xl border transition-colors touch-none select-none cursor-pointer ${
+        <TouchPadButton
+          control="steerRight"
+          label="Steer right"
+          pressed={pressedMap.steerRight}
+          onPressChange={handlePressChange}
+          className={`clip-chamfer-sm flex h-[4.5rem] w-[4.75rem] sm:h-20 sm:w-22 items-center justify-center border-2 transition-transform duration-75 ${
             pressedMap.steerRight
-              ? 'border-sky-300 bg-sky-400 text-slate-950'
-              : 'border-slate-400/35 bg-[#0a0f22]/88 text-white'
+              ? 'scale-95 border-cyan-300 bg-cyan-400 text-slate-950 shadow-[0_0_20px_rgba(34,211,238,0.55)]'
+              : 'border-cyan-400/35 bg-[#080d1d]/85 text-cyan-100'
           }`}
         >
-          <ChevronRight className="h-8 w-8" />
-        </button>
+          <ChevronRight className="pointer-events-none h-9 w-9 stroke-[2.6]" />
+        </TouchPadButton>
       </div>
 
-      {/* Right Thumb Zone: Nitro (top), Brake & Gas/Throttle (bottom) */}
-      <div className="pointer-events-auto flex flex-col items-end gap-2.5">
-        <button
-          type="button"
-          aria-label="Nitro boost"
-          {...bindPad('nitro')}
-          className={`flex h-12 min-w-[9.5rem] sm:min-w-[10.5rem] items-center justify-center gap-1.5 rounded-xl border px-4 text-xs font-semibold tracking-wide transition-colors touch-none select-none cursor-pointer ${
-            nitroActive || pressedMap.nitro
-              ? 'border-sky-200 bg-sky-400 text-slate-950'
-              : 'border-sky-400/45 bg-[#0a0f22]/88 text-sky-300'
-          }`}
-        >
-          <Flame className="h-4 w-4" />
-          <span>Nitro</span>
-        </button>
+      {/* Right Thumb Zone: Drift/Handbrake + NOS (top row), Brake & Gas Pedals (bottom row) */}
+      <div className="pointer-events-auto flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2">
+          <TouchPadButton
+            control="handbrake"
+            label="Handbrake drift"
+            pressed={pressedMap.handbrake}
+            onPressChange={handlePressChange}
+            className={`clip-slant flex h-11 min-w-[4.75rem] sm:min-w-[5.5rem] items-center justify-center border-2 px-3.5 font-display text-xs font-bold italic tracking-widest uppercase transition-transform duration-75 ${
+              isDrifting || pressedMap.handbrake
+                ? 'scale-95 border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.6)]'
+                : 'border-amber-400/50 bg-[#080d1d]/85 text-amber-300'
+            }`}
+          >
+            <span className="pointer-events-none select-none">DRIFT</span>
+          </TouchPadButton>
 
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            aria-label="Brake"
-            {...bindPad('brake')}
-            className={`flex h-16 w-[4.5rem] sm:w-20 items-center justify-center rounded-xl border text-xs font-semibold transition-colors touch-none select-none cursor-pointer ${
+          <TouchPadButton
+            control="nitro"
+            label="Nitro boost"
+            pressed={pressedMap.nitro}
+            onPressChange={handlePressChange}
+            className={`clip-slant flex h-11 min-w-[4.9rem] sm:min-w-[5.6rem] items-center justify-center gap-1.5 border-2 px-3.5 font-display text-xs font-bold italic tracking-widest uppercase transition-transform duration-75 ${
+              nitroActive || pressedMap.nitro
+                ? 'scale-95 border-cyan-200 bg-cyan-400 text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.65)]'
+                : 'border-cyan-400/50 bg-[#080d1d]/85 text-cyan-300'
+            }`}
+          >
+            <Flame className="pointer-events-none h-3.5 w-3.5 fill-current" />
+            <span className="pointer-events-none select-none">NOS</span>
+          </TouchPadButton>
+        </div>
+
+        <div className="flex items-end gap-2">
+          <TouchPadButton
+            control="brake"
+            label="Brake"
+            pressed={pressedMap.brake}
+            onPressChange={handlePressChange}
+            className={`clip-chamfer-sm flex h-[4.25rem] w-[4.65rem] sm:h-[4.75rem] sm:w-20 flex-col items-center justify-center gap-1 border-2 font-display text-xs font-bold tracking-wider uppercase transition-transform duration-75 ${
               pressedMap.brake
-                ? 'border-rose-300 bg-rose-500 text-white'
-                : 'border-rose-400/40 bg-[#0a0f22]/88 text-rose-300'
+                ? 'scale-95 border-rose-300 bg-rose-500 text-white shadow-[0_0_20px_rgba(244,63,94,0.6)]'
+                : 'border-rose-500/45 bg-[#080d1d]/85 text-rose-300'
             }`}
           >
-            Brake
-          </button>
+            <span className="pointer-events-none block h-1 w-8 rounded-full bg-current opacity-60" />
+            <span className="pointer-events-none select-none">BRAKE</span>
+          </TouchPadButton>
 
-          <button
-            type="button"
-            aria-label="Throttle"
-            {...bindPad('throttle')}
-            className={`flex h-16 w-[4.5rem] sm:w-20 items-center justify-center rounded-xl border text-xs font-semibold transition-colors touch-none select-none cursor-pointer ${
+          <TouchPadButton
+            control="throttle"
+            label="Gas"
+            pressed={pressedMap.throttle}
+            onPressChange={handlePressChange}
+            className={`clip-chamfer-sm flex h-[5.15rem] w-[4.9rem] sm:h-[5.6rem] sm:w-22 flex-col items-center justify-center gap-1.5 border-2 font-display text-xs font-bold tracking-wider uppercase transition-transform duration-75 ${
               pressedMap.throttle
-                ? 'border-white bg-slate-100 text-slate-950'
-                : 'border-slate-300/40 bg-[#0a0f22]/88 text-white'
+                ? 'scale-95 border-emerald-200 bg-emerald-400 text-slate-950 shadow-[0_0_22px_rgba(52,211,153,0.55)]'
+                : 'border-emerald-400/45 bg-[#080d1d]/85 text-emerald-200'
             }`}
           >
-            Gas
-          </button>
+            <span className="pointer-events-none flex flex-col gap-1 opacity-65">
+              <span className="block h-0.5 w-8 bg-current" />
+              <span className="block h-0.5 w-8 bg-current" />
+            </span>
+            <span className="pointer-events-none select-none">GAS</span>
+          </TouchPadButton>
         </div>
       </div>
     </div>
   );
-}
+});
