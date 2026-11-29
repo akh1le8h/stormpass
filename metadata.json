@@ -2,5 +2,7 @@
   "name": "Stormpass",
   "description": "An endless 3D twilight alpine arcade driving game built with React, TypeScript, procedural Three.js geometry, and synthesized Web Audio.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
 }

@@ -1,4 +1,4 @@
-import { Check, Lock, Play, Volume2, VolumeX } from 'lucide-react';
+import { Check, Lock, Maximize2, Minimize2, Play, Volume2, VolumeX } from 'lucide-react';
 import { CAR_CATALOG, getCarSpec, isCarUnlocked } from '../game/constants';
 import type { CarId, HighScoreEntry, QualityPreset } from '../game/types';
 import { LeaderboardTable } from './LeaderboardTable';
@@ -9,11 +9,13 @@ interface StartOverlayProps {
   selectedCarId: CarId;
   previewCarId: CarId;
   isMuted: boolean;
+  isFullscreen: boolean;
   touchControlsEnabled: boolean;
   qualityPreset: QualityPreset;
   onSelectCar: (carId: CarId) => void;
   onStart: () => void;
   onToggleMute: () => void;
+  onToggleFullscreen: () => void;
   onSetTouchControls: (enabled: boolean) => void;
   onSetQuality: (quality: QualityPreset) => void;
 }
@@ -24,11 +26,13 @@ export function StartOverlay({
   selectedCarId,
   previewCarId,
   isMuted,
+  isFullscreen,
   touchControlsEnabled,
   qualityPreset,
   onSelectCar,
   onStart,
   onToggleMute,
+  onToggleFullscreen,
   onSetTouchControls,
   onSetQuality,
 }: StartOverlayProps) {
@@ -42,23 +46,44 @@ export function StartOverlay({
   return (
     <div className="fixed inset-0 z-20 flex flex-col justify-between overflow-y-auto safe-area-inset bg-gradient-to-r from-[#050a16]/92 via-[#050a16]/52 to-transparent select-none">
       {/* Top championship header strip */}
-      <div className="flex items-center justify-between gap-4 shrink-0">
-        <span className="font-display text-xs font-bold uppercase tracking-[0.22em] text-slate-200/90 whitespace-nowrap">
+      <div className="flex items-center justify-between gap-3 shrink-0">
+        <span className="font-display text-xs font-bold uppercase tracking-[0.22em] text-slate-200/90 whitespace-nowrap truncate">
           Alpine Mountain Pass · Endless Run
         </span>
-        <button
-          type="button"
-          onClick={onToggleMute}
-          className="clip-chamfer-sm inline-flex items-center gap-2 border border-white/15 bg-[#070d1c]/88 px-3.5 py-2 font-display text-xs font-bold uppercase tracking-wider text-slate-100 hover:border-cyan-400/70 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
-        >
-          {isMuted ? (
-            <VolumeX className="h-4 w-4 text-rose-400" />
-          ) : (
-            <Volume2 className="h-4 w-4 text-cyan-300" />
-          )}
-          <span>{isMuted ? 'Audio Off' : 'Audio On'}</span>
-        </button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            className="clip-chamfer-sm inline-flex items-center gap-1.5 border border-white/15 bg-[#070d1c]/88 px-3 py-2 font-display text-xs font-bold uppercase tracking-wider text-slate-100 hover:border-cyan-400/70 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+            title={isFullscreen ? 'Exit Fullscreen' : 'Fullscreen'}
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4 text-cyan-300" />
+            ) : (
+              <Maximize2 className="h-4 w-4 text-cyan-300" />
+            )}
+            <span className="hidden sm:inline">
+              {isFullscreen ? 'Exit Full' : 'Fullscreen'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="clip-chamfer-sm inline-flex items-center gap-2 border border-white/15 bg-[#070d1c]/88 px-3.5 py-2 font-display text-xs font-bold uppercase tracking-wider text-slate-100 hover:border-cyan-400/70 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label={isMuted ? 'Unmute audio' : 'Mute audio'}
+          >
+            {isMuted ? (
+              <VolumeX className="h-4 w-4 text-rose-400" />
+            ) : (
+              <Volume2 className="h-4 w-4 text-cyan-300" />
+            )}
+            <span className="hidden sm:inline">
+              {isMuted ? 'Audio Off' : 'Audio On'}
+            </span>
+          </button>
+        </div>
       </div>
 
       {/* Left-anchored racing title & 3-Car Garage column letting the live 3D showcase car dominate the right viewport */}
@@ -68,7 +93,7 @@ export function StartOverlay({
             STORMPASS
           </h1>
           <p className="mt-2.5 text-xs sm:text-sm leading-relaxed text-slate-200/90 max-w-sm">
-            Carve sunlit alpine switchbacks by day and snowy mountain nights after dusk. Ride oncoming lanes for 1.4× score speed and pull handbrake drifts above 120 km/h to fill Nitro.
+            Carve sunlit alpine switchbacks by day and snowy mountain nights after dusk. Ride oncoming lanes for 2× score speed and pull handbrake drifts above 120 km/h to fill Nitro.
           </p>
         </div>
 
@@ -310,7 +335,7 @@ export function StartOverlay({
                 <span className="text-cyan-300">Left: Steer</span>
                 <span aria-hidden="true">·</span>
                 <span className="text-emerald-300">
-                  Right: Gas / Brake / Drift / NOS
+                  Right: Gas / Brake / Handbrake / Nitro
                 </span>
               </>
             ) : (

@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Flame } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import {
   memo,
   type PointerEvent,
@@ -9,6 +9,59 @@ import {
   useState,
 } from 'react';
 import type { InputState } from '../game/types';
+
+/** Custom automotive handbrake caliper & parking-brake emblem SVG */
+function HandbrakeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.1"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Inner brake drum / disc */}
+      <circle cx="12" cy="12" r="5.5" />
+      {/* Left & right curved brake caliper shoes */}
+      <path d="M5.2 6.6a8.6 8.6 0 0 0 0 10.8" />
+      <path d="M18.8 6.6a8.6 8.6 0 0 1 0 10.8" />
+      {/* Center exclamation / engaged lock bar */}
+      <path d="M12 9.2v3.3" />
+      <circle cx="12" cy="15.1" r="0.65" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+/** Custom pressurized Nitrous Oxide (N2O) boost canister & flame jet SVG */
+function NitroBottleIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      {/* Valve head & neck */}
+      <path d="M9.5 3h5" />
+      <path d="M12 3v2.5" />
+      {/* Pressurized N2O cylinder body */}
+      <rect x="7.5" y="5.5" width="9" height="12.5" rx="3" />
+      {/* High-voltage boost bolt inside bottle */}
+      <path d="M12.6 8.3l-2.4 3.4h2.2l-1 3.4 2.8-3.8h-2.2l0.6-3z" fill="currentColor" stroke="none" />
+      {/* Exhaust jet thrust lines */}
+      <path d="M9.5 21l1-1.5" />
+      <path d="M12 21.5v-2" />
+      <path d="M14.5 21l-1-1.5" />
+    </svg>
+  );
+}
 
 interface TouchControlsProps {
   onControlChange: (control: keyof InputState, pressed: boolean) => void;
@@ -168,7 +221,7 @@ export const TouchControls = memo(function TouchControls({
 
   return (
     <div
-      className="game-touch-pad pointer-events-none fixed inset-x-0 bottom-0 z-20 flex items-end justify-between safe-area-inset"
+      className="game-touch-pad pointer-events-none fixed inset-x-0 bottom-5 sm:bottom-6 z-20 flex items-end justify-between safe-area-inset"
       aria-label="Touch driving controls"
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -203,21 +256,22 @@ export const TouchControls = memo(function TouchControls({
         </TouchPadButton>
       </div>
 
-      {/* Right Thumb Zone: Drift/Handbrake + NOS (top row), Brake & Gas Pedals (bottom row) */}
+      {/* Right Thumb Zone: Handbrake + Nitro (top row), Brake & Gas Pedals (bottom row) */}
       <div className="pointer-events-auto flex flex-col items-end gap-2">
         <div className="flex items-center gap-2">
           <TouchPadButton
             control="handbrake"
-            label="Handbrake drift"
+            label="Handbrake"
             pressed={pressedMap.handbrake}
             onPressChange={handlePressChange}
-            className={`clip-slant flex h-11 min-w-[4.75rem] sm:min-w-[5.5rem] items-center justify-center border-2 px-3.5 font-display text-xs font-bold italic tracking-widest uppercase transition-transform duration-75 ${
+            className={`clip-slant flex h-11 sm:h-12 min-w-[6.35rem] sm:min-w-[7rem] items-center justify-center gap-1.5 border-2 px-3 font-display text-[11px] sm:text-xs font-bold italic tracking-wider uppercase transition-transform duration-75 ${
               isDrifting || pressedMap.handbrake
                 ? 'scale-95 border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.6)]'
                 : 'border-amber-400/50 bg-[#080d1d]/85 text-amber-300'
             }`}
           >
-            <span className="pointer-events-none select-none">DRIFT</span>
+            <HandbrakeIcon className="pointer-events-none h-4 w-4 shrink-0" />
+            <span className="pointer-events-none select-none">HANDBRAKE</span>
           </TouchPadButton>
 
           <TouchPadButton
@@ -225,14 +279,14 @@ export const TouchControls = memo(function TouchControls({
             label="Nitro boost"
             pressed={pressedMap.nitro}
             onPressChange={handlePressChange}
-            className={`clip-slant flex h-11 min-w-[4.9rem] sm:min-w-[5.6rem] items-center justify-center gap-1.5 border-2 px-3.5 font-display text-xs font-bold italic tracking-widest uppercase transition-transform duration-75 ${
+            className={`clip-slant flex h-11 sm:h-12 min-w-[5.25rem] sm:min-w-[5.85rem] items-center justify-center gap-1.5 border-2 px-3 font-display text-[11px] sm:text-xs font-bold italic tracking-wider uppercase transition-transform duration-75 ${
               nitroActive || pressedMap.nitro
                 ? 'scale-95 border-cyan-200 bg-cyan-400 text-slate-950 shadow-[0_0_24px_rgba(34,211,238,0.65)]'
                 : 'border-cyan-400/50 bg-[#080d1d]/85 text-cyan-300'
             }`}
           >
-            <Flame className="pointer-events-none h-3.5 w-3.5 fill-current" />
-            <span className="pointer-events-none select-none">NOS</span>
+            <NitroBottleIcon className="pointer-events-none h-4 w-4 shrink-0" />
+            <span className="pointer-events-none select-none">NITRO</span>
           </TouchPadButton>
         </div>
 

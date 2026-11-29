@@ -154,7 +154,7 @@ export const SCORING = {
   MIN_COMBO_SPEED: 80 / 3.6, // 80 km/h minimum speed to keep & build chain combos
   MIN_NEAR_MISS_SPEED: 80 / 3.6, // 80 km/h minimum overtake threshold
   WRONG_WAY_THRESHOLD_X: -0.35, // Crossing past double-yellow centerline into oncoming lanes
-  WRONG_WAY_MULTIPLIER: 1.4, // 1.4x score fill rate while driving in oncoming traffic lanes
+  WRONG_WAY_MULTIPLIER: 2.0, // 2x score fill rate while driving in oncoming traffic lanes
   TRAFFIC_NEAR_MISS_LATERAL_PAD: 1.45,
   TRAFFIC_NEAR_MISS_LONG_PAD: 1.5,
   RAIL_NEAR_MISS_CLEARANCE: 0.85,

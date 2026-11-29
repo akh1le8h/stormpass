@@ -59,9 +59,27 @@ function createInitialHud(): HudSnapshot {
 }
 
 export default function App() {
+  const rootRef = useRef<HTMLElement | null>(null);
   const canvasMountRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(createInitialHud);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const syncFullscreen = () => {
+      const doc = document as Document & {
+        webkitFullscreenElement?: Element | null;
+      };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
+    };
+    syncFullscreen();
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, []);
 
   useEffect(() => {
     const container = canvasMountRef.current;
@@ -117,8 +135,35 @@ export default function App() {
     [],
   );
 
+  const handleToggleFullscreen = useCallback(() => {
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
+    const target = (rootRef.current ?? document.documentElement) as HTMLElement & {
+      webkitRequestFullscreen?: () => Promise<void> | void;
+    };
+
+    try {
+      if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+        if (doc.exitFullscreen) {
+          void Promise.resolve(doc.exitFullscreen()).catch(() => {});
+        } else if (doc.webkitExitFullscreen) {
+          void Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+        }
+      } else if (target.requestFullscreen) {
+        void Promise.resolve(target.requestFullscreen()).catch(() => {});
+      } else if (target.webkitRequestFullscreen) {
+        void Promise.resolve(target.webkitRequestFullscreen()).catch(() => {});
+      }
+    } catch {
+      // Ignore fullscreen rejections in restricted embedded contexts
+    }
+  }, []);
+
   return (
     <main
+      ref={rootRef}
       className="relative h-[100dvh] w-screen overflow-hidden bg-[#162138] select-none"
       onContextMenu={(e) => e.preventDefault()}
     >
@@ -149,11 +194,13 @@ export default function App() {
           selectedCarId={hud.selectedCarId}
           previewCarId={hud.previewCarId}
           isMuted={hud.isMuted}
+          isFullscreen={isFullscreen}
           touchControlsEnabled={hud.touchControlsEnabled}
           qualityPreset={hud.qualityPreset}
           onSelectCar={handleSelectCar}
           onStart={handleStart}
           onToggleMute={handleToggleMute}
+          onToggleFullscreen={handleToggleFullscreen}
           onSetTouchControls={handleSetTouchControls}
           onSetQuality={handleSetQuality}
         />
@@ -164,8 +211,10 @@ export default function App() {
           <>
             <HudOverlay
               hud={hud}
+              isFullscreen={isFullscreen}
               onToggleCamera={handleToggleCamera}
               onToggleMute={handleToggleMute}
+              onToggleFullscreen={handleToggleFullscreen}
               onTogglePause={handleTogglePause}
               onRestart={handleStart}
               onReturnToMenu={handleReturnToMenu}
